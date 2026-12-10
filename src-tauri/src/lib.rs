@@ -280,7 +280,6 @@
     );
 
     Ok(())
-}
 
 #[tauri::command]
 fn load_config() -> Result<AppConfig, String> {
