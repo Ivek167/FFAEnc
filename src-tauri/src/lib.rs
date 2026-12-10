@@ -597,6 +597,8 @@ async fn start_batch_encode(
 
     Ok(())
 
+}
+
 #[tauri::command]
 fn load_config() -> Result<AppConfig, String> {
     let config_path = get_app_dir()?.join("config.xml");
