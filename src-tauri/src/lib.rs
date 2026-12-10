@@ -1,3 +1,319 @@
+    use quick_xml::de::from_str;
+use quick_xml::se::to_string;
+use serde::{Deserialize, Serialize};
+use std::env;
+use std::fs;
+use std::io::{BufRead, BufReader};
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use tauri::{AppHandle, Emitter};
+use walkdir::WalkDir;
+
+#[cfg(target_os = "windows")]
+use std::os::windows::process::CommandExt;
+
+#[cfg(target_os = "windows")]
+const CREATE_NO_WINDOW: u32 = 0x08000000;
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct EngineCapabilities {
+    pub ffmpeg_found: bool,
+    pub ffprobe_found: bool,
+    pub mac_found: bool,
+    pub ffmpeg_version: String,
+    pub supports_dsd: bool,
+    pub supports_truehd: bool,
+    pub supports_mlp: bool,
+    pub supports_xhe_aac: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+pub struct AudioFileInfo {
+    pub path: String,
+    pub filename: String,
+    pub format_summary: String,
+    pub duration_sec: f64,
+    pub duration_formatted: String,
+    pub raw_metadata: String,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename = "AudioPreset")]
+pub struct AudioPreset {
+    #[serde(rename = "Name")]
+    pub name: String,
+    #[serde(rename = "Codec")]
+    pub codec: String,
+    #[serde(rename = "RateControl")]
+    pub rate_control: String,
+    #[serde(rename = "BitrateOrLevel")]
+    pub bitrate_or_level: String,
+    #[serde(rename = "SampleRate")]
+    pub sample_rate: String,
+    #[serde(rename = "Channels")]
+    pub channels: String,
+    #[serde(rename = "Container")]
+    pub container: String,
+    #[serde(rename = "EbuEnabled")]
+    pub ebu_enabled: bool,
+    #[serde(rename = "TargetLUFS")]
+    pub target_lufs: String,
+    #[serde(rename = "TruePeak")]
+    pub true_peak: String,
+    #[serde(rename = "LoudnessRange")]
+    pub loudness_range: String,
+    #[serde(rename = "TwoPass")]
+    pub two_pass: bool,
+}
+
+#[derive(Serialize, Deserialize, Debug, Clone)]
+#[serde(rename = "AppConfig")]
+pub struct AppConfig {
+    #[serde(rename = "Language")]
+    pub language: String,
+    #[serde(rename = "Theme")]
+    pub theme: String,
+    #[serde(rename = "LastOutputDirectory")]
+    pub last_output_directory: String,
+}
+
+impl Default for AppConfig {
+    fn default() -> Self {
+        Self {
+            language: "hr".to_string(),
+            theme: "dark-navy".to_string(),
+            last_output_directory: "".to_string(),
+        }
+    }
+}
+
+#[derive(Serialize, Clone)]
+struct ProgressPayload {
+    file_index: usize,
+    total_files: usize,
+    current_percent: f64,
+    total_percent: f64,
+    status_text: String,
+}
+
+#[derive(Serialize, Clone)]
+struct ConsolePayload {
+    line: String,
+}
+
+fn get_app_dir() -> Result<PathBuf, String> {
+    let mut path = env::current_exe().map_err(|e| e.to_string())?;
+    path.pop();
+    Ok(path)
+}
+
+fn get_tool_path(name: &str) -> Result<PathBuf, String> {
+    let mut path = get_app_dir()?;
+    #[cfg(target_os = "windows")]
+    path.push(format!("{}.exe", name));
+    #[cfg(not(target_os = "windows"))]
+    path.push(name);
+    Ok(path)
+}
+
+fn run_hidden_command(bin_path: &PathBuf, args: &[&str]) -> Result<String, String> {
+    let mut cmd = Command::new(bin_path);
+    cmd.args(args);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = cmd.output().map_err(|e| e.to_string())?;
+    let mut combined = String::from_utf8_lossy(&output.stdout).to_string();
+    if combined.trim().is_empty() {
+        combined = String::from_utf8_lossy(&output.stderr).to_string();
+    }
+    Ok(combined)
+}
+
+fn run_hidden_stderr(bin_path: &PathBuf, args: &[&str]) -> Result<String, String> {
+    let mut cmd = Command::new(bin_path);
+    cmd.args(args);
+    #[cfg(target_os = "windows")]
+    cmd.creation_flags(CREATE_NO_WINDOW);
+
+    let output = cmd.output().map_err(|e| e.to_string())?;
+    Ok(String::from_utf8_lossy(&output.stderr).to_string())
+}
+
+fn is_audio_extension(path: &Path) -> bool {
+    let audio_exts = [
+        "mp3", "flac", "wav", "ogg", "oga", "opus", "m4a", "m4b", "aac", "wma",
+        "ape", "wv", "tta", "dsf", "dff", "mlp", "thd", "mka", "aiff", "aif", "mp2",
+    ];
+    if let Some(ext) = path.extension().and_then(|s| s.to_str()) {
+        return audio_exts.contains(&ext.to_lowercase().as_str());
+    }
+    false
+}
+
+fn format_duration(seconds: f64) -> String {
+    let total_secs = seconds.round() as u64;
+    let mins = total_secs / 60;
+    let secs = total_secs % 60;
+    format!("{:02}:{:02}", mins, secs)
+}
+
+fn parse_loudnorm_json(stderr_output: &str) -> Option<serde_json::Value> {
+    let start = stderr_output.rfind('{')?;
+    let end = stderr_output.rfind('}')?;
+    if end > start {
+        let json_slice = &stderr_output[start..=end];
+        serde_json::from_str(json_slice).ok()
+    } else {
+        None
+    }
+}
+
+#[tauri::command]
+fn scan_environment() -> Result<EngineCapabilities, String> {
+    let app_dir = get_app_dir()?;
+    let _ = fs::create_dir_all(app_dir.join("presets"));
+    let _ = fs::create_dir_all(app_dir.join("langs"));
+
+    let ffmpeg_path = get_tool_path("ffmpeg")?;
+    let ffprobe_path = get_tool_path("ffprobe")?;
+    let mac_path = get_tool_path("mac")?;
+
+    let ffmpeg_found = ffmpeg_path.exists();
+    let ffprobe_found = ffprobe_path.exists();
+    let mac_found = mac_path.exists();
+
+    let mut ffmpeg_version = "Nije pronađen".to_string();
+    let mut supports_dsd = false;
+    let mut supports_truehd = false;
+    let mut supports_mlp = false;
+    let mut supports_xhe_aac = false;
+
+    if ffmpeg_found {
+        if let Ok(ver_out) = run_hidden_command(&ffmpeg_path, &["-version"]) {
+            if let Some(first_line) = ver_out.lines().next() {
+                ffmpeg_version = first_line
+                    .split_whitespace()
+                    .take(3)
+                    .collect::<Vec<&str>>()
+                    .join(" ");
+            }
+        }
+        if let Ok(enc_out) = run_hidden_command(&ffmpeg_path, &["-encoders"]) {
+            supports_dsd = enc_out.contains("dsd_msbf");
+            supports_truehd = enc_out.contains("truehd");
+            supports_mlp = enc_out.contains(" mlp ");
+            supports_xhe_aac = enc_out.contains("xhe");
+        }
+    }
+
+    Ok(EngineCapabilities {
+        ffmpeg_found,
+        ffprobe_found,
+        mac_found,
+        ffmpeg_version,
+        supports_dsd,
+        supports_truehd,
+        supports_mlp,
+        supports_xhe_aac,
+    })
+}
+
+#[tauri::command]
+fn probe_paths(paths: Vec<String>) -> Result<Vec<AudioFileInfo>, String> {
+    let ffprobe_path = get_tool_path("ffprobe")?;
+    if !ffprobe_path.exists() {
+        return Err("ffprobe.exe nije pronađen pokraj aplikacije!".into());
+    }
+
+    let mut collected_files = Vec::new();
+
+    for p_str in paths {
+        let p = PathBuf::from(&p_str);
+        if p.is_dir() {
+            for entry in WalkDir::new(&p).into_iter().filter_map(|e| e.ok()) {
+                if entry.path().is_file() && is_audio_extension(entry.path()) {
+                    collected_files.push(entry.path().to_path_buf());
+                }
+            }
+        } else if p.is_file() && is_audio_extension(&p) {
+            collected_files.push(p);
+        }
+    }
+
+    let mut results = Vec::new();
+
+    for file_path in collected_files {
+        let path_str = file_path.to_string_lossy().to_string();
+        let filename = file_path
+            .file_name()
+            .unwrap_or_default()
+            .to_string_lossy()
+            .to_string();
+
+        let json_out = run_hidden_command(
+            &ffprobe_path,
+            &["-v", "quiet", "-print_format", "json", "-show_format", "-show_streams", &path_str],
+        )
+        .unwrap_or_default();
+
+        let mut duration_sec = 0.0;
+        let mut codec_name = "AUDIO".to_string();
+        let mut sample_rate = "".to_string();
+        let mut channels = "".to_string();
+
+        if let Ok(v) = serde_json::from_str::<serde_json::Value>(&json_out) {
+            if let Some(dur_str) = v["format"]["duration"].as_str() {
+                duration_sec = dur_str.parse::<f64>().unwrap_or(0.0);
+            }
+            if let Some(streams) = v["streams"].as_array() {
+                for s in streams {
+                    if s["codec_type"] == "audio" {
+                        codec_name = s["codec_name"].as_str().unwrap_or("audio").to_uppercase();
+                        if let Some(sr) = s["sample_rate"].as_str() {
+                            sample_rate = format!("{} Hz", sr);
+                        }
+                        if let Some(ch) = s["channels"].as_u64() {
+                            channels = format!("{}ch", ch);
+                        }
+                        break;
+                    }
+                }
+            }
+        }
+
+        let readable_out = run_hidden_command(&ffprobe_path, &["-hide_banner", &path_str])
+            .unwrap_or_else(|_| "Nije moguće očitati metapodatke.".into());
+
+        results.push(AudioFileInfo {
+            path: path_str,
+            filename,
+            format_summary: format!("{} | {} | {}", codec_name, sample_rate, channels),
+            duration_sec,
+            duration_formatted: format_duration(duration_sec),
+            raw_metadata: readable_out,
+        });
+    }
+
+    Ok(results)
+}
+
+#[tauri::command]
+async fn start_batch_encode(
+    app: AppHandle,
+    files: Vec<AudioFileInfo>,
+    preset: AudioPreset,
+    output_dir: String,
+) -> Result<(), String> {
+    let ffmpeg_path = get_tool_path("ffmpeg")?;
+    let mac_path = get_tool_path("mac")?;
+
+    if !ffmpeg_path.exists() {
+        return Err("ffmpeg.exe nije pronađen pokraj FFAEnc.exe!".into());
+    }
+
+
+    
     let total_files = files.len();
     let total_duration_all: f64 = files.iter().map(|f| f.duration_sec.max(1.0)).sum();
     let mut completed_duration_so_far = 0.0;
