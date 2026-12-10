@@ -1,0 +1,212 @@
+<!DOCTYPE html>
+<html lang="hr" data-theme="dark-navy">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FFAEnc - FFmpeg Audio Encoder</title>
+  <link rel="stylesheet" href="/src/styles.css" />
+</head>
+<body>
+  <header class="toolbar">
+    <div class="toolbar-top">
+      <div class="brand">
+        <img src="/icon.png" alt="Logo" class="app-icon" onerror="this.style.display='none'" />
+        <span class="app-title">FFAEnc - FFmpeg Audio Encoder</span>
+      </div>
+      <div class="global-controls">
+        <select id="lang-select" title="Jezik / Language">
+          <option value="hr">Hrvatski (HR)</option>
+          <option value="en">English (EN)</option>
+          <option value="sl">Slovenščina (SL)</option>
+          <option value="pl">Polski (PL)</option>
+          <option value="de">Deutsch (DE)</option>
+          <option value="it">Italiano (IT)</option>
+          <option value="fr">Français (FR)</option>
+          <option value="es">Español (ES)</option>
+          <option value="cs">Čeština (CS)</option>
+          <option value="sk">Slovenčina (SK)</option>
+        </select>
+
+        <select id="theme-select" title="Tema / Theme">
+          <option value="dark-navy">Dark (Plavo-crna)</option>
+          <option value="dark-espresso">Dark (Smeđe-crna)</option>
+          <option value="light-classic">Light (Bijelo-siva)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="toolbar-actions">
+      <div class="action-group">
+        <button id="btn-add-files" class="btn" data-i18n="add_files">+ Datoteke</button>
+        <button id="btn-add-folder" class="btn" data-i18n="add_folder">+ Mapa</button>
+        <button id="btn-clear-queue" class="btn btn-secondary" data-i18n="clear_list">Očisti listu</button>
+      </div>
+
+      <div class="action-group">
+        <label data-i18n="preset_label">Preset:</label>
+        <select id="preset-select">
+          <option value="">-- Odaberi XML predložak --</option>
+        </select>
+        <button id="btn-save-preset" class="btn" data-i18n="save_preset">Save As (XML)...</button>
+      </div>
+
+      <div class="action-group">
+        <button id="btn-save-log" class="btn btn-secondary" data-i18n="save_log">Spremi Log</button>
+      </div>
+    </div>
+  </header>
+  <main class="workspace">
+    <section class="queue-panel">
+      <div class="panel-header" data-i18n="queue_header">Popis datoteka (Queue)</div>
+      <div class="table-container">
+        <table id="queue-table">
+          <thead>
+            <tr>
+              <th data-i18n="col_file">Datoteka</th>
+              <th data-i18n="col_format">Format / Info</th>
+              <th data-i18n="col_duration">Trajanje</th>
+              <th data-i18n="col_status">Status</th>
+            </tr>
+          </thead>
+          <tbody id="queue-body"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <aside class="settings-panel">
+      <div class="panel-header" data-i18n="settings_header">Postavke enkodiranja</div>
+      
+      <div class="form-row">
+        <label data-i18n="lbl_codec">Codec:</label>
+        <select id="codec-select">
+          <option value="flac">FLAC (Lossless)</option>
+          <option value="truehd">Dolby TrueHD (Lossless)</option>
+          <option value="mlp">Meridian MLP (Lossless)</option>
+          <option value="dsd">DSD (FFmpeg 9.1)</option>
+          <option value="wv">WavPack (Lossless)</option>
+          <option value="alac">ALAC (Apple Lossless)</option>
+          <option value="tta">TTA (True Audio)</option>
+          <option value="wav">WAV (PCM)</option>
+          <option value="mp3">MP3 (LAME)</option>
+          <option value="aac">AAC</option>
+          <option value="opus">Opus</option>
+          <option value="vorbis">Ogg Vorbis</option>
+          <option value="mp2">MP2</option>
+          <option value="ape" id="opt-ape" disabled>APE (Nedostaje mac.exe)</option>
+        </select>
+      </div>
+
+      <div class="form-row" id="rate-mode-row" style="display: none;">
+        <label data-i18n="lbl_mode">Način rada:</label>
+        <div class="radio-group">
+          <label><input type="radio" name="rate-mode" value="cbr" checked /> CBR</label>
+          <label><input type="radio" name="rate-mode" value="vbr" /> VBR</label>
+        </div>
+      </div>
+
+      <div class="form-row">
+        <label id="quality-label">Razina kompresije:</label>
+        <select id="quality-select"></select>
+      </div>
+
+      <div class="form-row">
+        <label data-i18n="lbl_samplerate">Sample Rate:</label>
+        <select id="samplerate-select">
+          <option value="original">Original (Zadrži izvorni)</option>
+          <option value="44100">44.1 kHz</option>
+          <option value="48000">48 kHz</option>
+          <option value="88200">88.2 kHz</option>
+          <option value="96000">96 kHz</option>
+          <option value="176400">176.4 kHz</option>
+          <option value="192000">192 kHz</option>
+        </select>
+      </div>
+
+      <div class="form-row">
+        <label data-i18n="lbl_channels">Kanali:</label>
+        <select id="channels-select">
+          <option value="original">Original (Zadrži izvorne)</option>
+          <option value="1">Mono (1.0)</option>
+          <option value="2">Stereo (2.0)</option>
+          <option value="3">2.1</option>
+          <option value="6">5.1 Surround</option>
+          <option value="8">7.1 Surround</option>
+        </select>
+      </div>
+
+      <div class="form-row">
+        <label data-i18n="lbl_container">Kontejner:</label>
+        <select id="container-select"></select>
+      </div>
+
+      <div class="ebu-box">
+        <label class="checkbox-header">
+          <input type="checkbox" id="ebu-enabled" /> <span data-i18n="lbl_ebu">EBU R128 Normalizacija</span>
+        </label>
+        <div id="ebu-params" class="ebu-grid disabled-box">
+          <div>
+            <label>LUFS (I):</label>
+            <input type="number" id="ebu-lufs" value="-14.0" step="0.5" />
+          </div>
+          <div>
+            <label>True Peak:</label>
+            <input type="number" id="ebu-tp" value="-1.0" step="0.1" />
+          </div>
+          <div>
+            <label>LRA:</label>
+            <input type="number" id="ebu-lra" value="7.0" step="0.5" />
+          </div>
+          <div class="ebu-pass">
+            <label><input type="checkbox" id="ebu-twopass" checked /> 2-Pass</label>
+          </div>
+        </div>
+      </div>
+
+      <div class="output-box">
+        <div class="form-row">
+          <input type="text" id="output-dir" placeholder="Izlazna mapa (ili ista kao izvor)..." readonly />
+          <button id="btn-browse-out" class="btn btn-secondary">...</button>
+        </div>
+        <button id="btn-start-encode" class="btn btn-primary" data-i18n="btn_encode">POKRENI ENKODIRANJE</button>
+      </div>
+    </aside>
+  </main>
+  <section class="inspector-panel">
+    <div class="tabs">
+      <button class="tab-btn active" data-tab="tab-metadata" data-i18n="tab_meta">FFprobe Metapodaci</button>
+      <button class="tab-btn" data-tab="tab-console" data-i18n="tab_console">FFmpeg / MAC Konzola (Live)</button>
+    </div>
+    <div id="tab-metadata" class="tab-content active">
+      <pre id="metadata-view">Odaberi datoteku s popisa za prikaz svih FFprobe metapodataka...</pre>
+    </div>
+    <div id="tab-console" class="tab-content">
+      <pre id="console-view">Spremno. Ovdje će se prikazivati kompletan izlaz enkodera u stvarnom vremenu...</pre>
+    </div>
+  </section>
+
+  <footer class="status-footer">
+    <div class="status-text-row">
+      <span id="status-message">Spremno za rad.</span>
+      <span id="engine-badge">Provjeravam FFmpeg...</span>
+    </div>
+
+    <div class="meter-row">
+      <span class="meter-label" data-i18n="lbl_current">Trenutno:</span>
+      <div class="meter-track">
+        <div id="current-meter-fill" class="meter-fill peak-gradient" style="width: 0%;"></div>
+      </div>
+      <span id="current-pct" class="meter-pct">0%</span>
+    </div>
+
+    <div class="meter-row">
+      <span class="meter-label" data-i18n="lbl_total">Ukupno:</span>
+      <div class="meter-track">
+        <div id="total-meter-fill" class="meter-fill total-gradient" style="width: 0%;"></div>
+      </div>
+      <span id="total-pct" class="meter-pct">0%</span>
+    </div>
+  </footer>
+
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
