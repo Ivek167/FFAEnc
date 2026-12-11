@@ -543,15 +543,32 @@ async fn start_batch_encode(
         if is_dsd_codec {
             args.extend(["-map".into(), "0:a".into(), "-f".into(), "f32le".into()]);
             args.push(temp_raw_path.clone());
-        } else {
-            if preset.container != "mlp" && preset.container != "thd" {
-                args.extend(["-map".into(), "0".into(), "-map_metadata".into(), "0".into()]);
-                if preset.container == "mka" || preset.container == "mp3" || preset.container == "flac" {
-                    args.extend(["-c:v".into(), "copy".into()]);
-                }
+                } else {
+            let supports_cover = matches!(
+                preset.container.as_str(),
+                "mp3" | "flac" | "mka" | "ogg" | "opus" | "m4a"
+            );
+
+            if supports_cover {
+                args.extend([
+                    "-map".into(),
+                    "0".into(),
+                    "-map_metadata".into(),
+                    "0".into(),
+                    "-c:v".into(),
+                    "copy".into(),
+                ]);
+            } else {
+                args.extend([
+                    "-map".into(),
+                    "0:a".into(),
+                    "-map_metadata".into(),
+                    "0".into(),
+                ]);
             }
             args.push(out_path_str.clone());
         }
+
 
         let _ = app.emit("console-log", ConsolePayload { line: format!("> ffmpeg {}", args.join(" ")) });
 
