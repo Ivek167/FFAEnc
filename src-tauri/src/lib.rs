@@ -228,7 +228,6 @@ fn scan_environment() -> Result<EngineCapabilities, String> {
         supports_xhe_aac,
     })
 }
-
 #[tauri::command]
 fn probe_paths(paths: Vec<String>) -> Result<Vec<AudioFileInfo>, String> {
     let ffprobe_path = get_tool_path("ffprobe")?;
@@ -529,24 +528,22 @@ async fn start_batch_encode(
                 args.extend(["-strict".into(), "-2".into(), "-c:a".into(), enc_name.into(), "-sample_fmt".into(), sample_fmt.into()]);
             }
             "dsd" => {
-                let dsd_rate = match preset.bitrate_or_level.as_str() {
-                    "DSD128" => "5644800",
-                    "DSD256" => "11289600",
-                    _ => "2822400",
+                let pcm_oversample_rate = match preset.bitrate_or_level.as_str() {
+                    "DSD128" => "705600",
+                    "DSD256" => "1411200",
+                    _ => "352800",
                 };
-                args.extend(["-c:a".into(), "dsd_msbf".into(), "-ar".into(), dsd_rate.into()]);
+                args.extend(["-c:a".into(), "pcm_f32le".into(), "-ar".into(), pcm_oversample_rate.into()]);
             }
             _ => {}
         }
+        let is_dsd_codec = preset.codec == "dsd";
+        let temp_raw_path = format!("{}.tmp.pcm", out_path_str);
 
-        let is_dsf_output = preset.container.eq_ignore_ascii_case("dsf");
-        let temp_raw_path = format!("{}.tmp.raw", out_path_str);
-
-        if is_dsf_output {
-            args.extend(["-map".into(), "0:a".into(), "-f".into(), "data".into()]);
+        if is_dsd_codec {
+            args.extend(["-map".into(), "0:a".into(), "-f".into(), "f32le".into()]);
             args.push(temp_raw_path.clone());
         } else {
-
             if preset.container != "mlp" && preset.container != "thd" {
                 args.extend(["-map".into(), "0".into(), "-map_metadata".into(), "0".into()]);
                 if preset.container == "mka" || preset.container == "mp3" || preset.container == "flac" {
@@ -599,11 +596,11 @@ async fn start_batch_encode(
 
         let status = child.wait().map_err(|e| e.to_string())?;
 
-        if is_dsf_output && status.success() {
+        if is_dsd_codec && status.success() {
             let _ = app.emit(
                 "console-log",
                 ConsolePayload {
-                    line: format!("[DSF Muxer] Zapisujem DSF zaglavlje i blokove u: {}", out_path_str),
+                    line: format!("[DSF Sigma-Delta] Moduliram PCM u 1-bitni DSF: {}", out_path_str),
                 },
             );
 
@@ -619,7 +616,7 @@ async fn start_batch_encode(
                 preset.channels.parse::<u32>().unwrap_or(2)
             };
 
-            dsf_muxer::wrap_raw_dsd_to_dsf(
+            dsf_muxer::pcm_f32_to_dsf(
                 Path::new(&temp_raw_path),
                 Path::new(&out_path_str),
                 dsd_rate,
