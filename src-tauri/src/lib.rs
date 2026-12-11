@@ -510,8 +510,10 @@ async fn start_batch_encode(
                 args.extend(["-c:a".into(), "flac".into(), "-compression_level".into(), preset.bitrate_or_level.clone()]);
             }
             "wv" => {
-                args.extend(["-c:a".into(), "wavpack".into()]);
+                args.extend(["-c:a".into(), "wavpack".into(), "-frame_size".into(), "16384".into()]);
             }
+
+
 
             "alac" => args.extend(["-c:a".into(), "alac".into()]),
             "tta" => args.extend(["-c:a".into(), "tta".into()]),
