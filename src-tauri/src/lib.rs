@@ -543,9 +543,10 @@ async fn start_batch_encode(
         let temp_raw_path = format!("{}.tmp.raw", out_path_str);
 
         if is_dsf_output {
-            args.extend(["-vn".into(), "-f".into(), "data".into()]);
+            args.extend(["-map".into(), "0:a".into(), "-f".into(), "data".into()]);
             args.push(temp_raw_path.clone());
         } else {
+
             if preset.container != "mlp" && preset.container != "thd" {
                 args.extend(["-map".into(), "0".into(), "-map_metadata".into(), "0".into()]);
                 if preset.container == "mka" || preset.container == "mp3" || preset.container == "flac" {
