@@ -1,4 +1,5 @@
-    use quick_xml::de::from_str;
+mod dsf_muxer;
+use quick_xml::de::from_str;
 use quick_xml::se::to_string;
 use serde::{Deserialize, Serialize};
 use std::env;
@@ -36,7 +37,6 @@ pub struct AudioFileInfo {
     pub duration_formatted: String,
     pub raw_metadata: String,
 }
-
 #[derive(Serialize, Deserialize, Debug, Clone)]
 #[serde(rename = "AudioPreset")]
 pub struct AudioPreset {
@@ -100,7 +100,6 @@ struct ProgressPayload {
 struct ConsolePayload {
     line: String,
 }
-
 fn get_app_dir() -> Result<PathBuf, String> {
     let mut path = env::current_exe().map_err(|e| e.to_string())?;
     path.pop();
@@ -158,6 +157,17 @@ fn format_duration(seconds: f64) -> String {
     format!("{:02}:{:02}", mins, secs)
 }
 
+fn extract_channels_from_summary(summary: &str) -> u32 {
+    for part in summary.split('|') {
+        let trimmed = part.trim();
+        if let Some(num_str) = trimmed.strip_suffix("ch") {
+            if let Ok(ch) = num_str.trim().parse::<u32>() {
+                return ch.max(1);
+            }
+        }
+    }
+    2
+}
 fn parse_loudnorm_json(stderr_output: &str) -> Option<serde_json::Value> {
     let start = stderr_output.rfind('{')?;
     let end = stderr_output.rfind('}')?;
@@ -297,7 +307,6 @@ fn probe_paths(paths: Vec<String>) -> Result<Vec<AudioFileInfo>, String> {
 
     Ok(results)
 }
-
 #[tauri::command]
 async fn start_batch_encode(
     app: AppHandle,
@@ -312,8 +321,6 @@ async fn start_batch_encode(
         return Err("ffmpeg.exe nije pronađen pokraj FFAEnc.exe!".into());
     }
 
-
-    
     let total_files = files.len();
     let total_duration_all: f64 = files.iter().map(|f| f.duration_sec.max(1.0)).sum();
     let mut completed_duration_so_far = 0.0;
@@ -333,7 +340,7 @@ async fn start_batch_encode(
         let out_path_str = out_file.to_string_lossy().to_string();
 
         let mut loudnorm_filter: Option<String> = None;
-        if preset.ebu_enabled {
+        if preset.ebu_enabled && preset.codec != "dsd" {
             if preset.two_pass {
                 let _ = app.emit(
                     "encode-progress",
@@ -531,14 +538,23 @@ async fn start_batch_encode(
             }
             _ => {}
         }
-        if preset.container != "mlp" && preset.container != "thd" {
-            args.extend(["-map".into(), "0".into(), "-map_metadata".into(), "0".into()]);
-            if preset.container == "mka" || preset.container == "mp3" || preset.container == "flac" {
-                args.extend(["-c:v".into(), "copy".into()]);
+
+        let is_dsf_output = preset.container.eq_ignore_ascii_case("dsf");
+        let temp_raw_path = format!("{}.tmp.raw", out_path_str);
+
+        if is_dsf_output {
+            args.extend(["-vn".into(), "-f".into(), "data".into()]);
+            args.push(temp_raw_path.clone());
+        } else {
+            if preset.container != "mlp" && preset.container != "thd" {
+                args.extend(["-map".into(), "0".into(), "-map_metadata".into(), "0".into()]);
+                if preset.container == "mka" || preset.container == "mp3" || preset.container == "flac" {
+                    args.extend(["-c:v".into(), "copy".into()]);
+                }
             }
+            args.push(out_path_str.clone());
         }
 
-        args.push(out_path_str);
         let _ = app.emit("console-log", ConsolePayload { line: format!("> ffmpeg {}", args.join(" ")) });
 
         let mut cmd = Command::new(&ffmpeg_path);
@@ -580,10 +596,38 @@ async fn start_batch_encode(
             }
         }
 
-        let _ = child.wait();
+        let status = child.wait().map_err(|e| e.to_string())?;
+
+        if is_dsf_output && status.success() {
+            let _ = app.emit(
+                "console-log",
+                ConsolePayload {
+                    line: format!("[DSF Muxer] Zapisujem DSF zaglavlje i blokove u: {}", out_path_str),
+                },
+            );
+
+            let dsd_rate: u32 = match preset.bitrate_or_level.as_str() {
+                "DSD128" => 5_644_800,
+                "DSD256" => 11_289_600,
+                _ => 2_822_400,
+            };
+
+            let target_channels: u32 = if preset.channels == "original" {
+                extract_channels_from_summary(&file.format_summary)
+            } else {
+                preset.channels.parse::<u32>().unwrap_or(2)
+            };
+
+            dsf_muxer::wrap_raw_dsd_to_dsf(
+                Path::new(&temp_raw_path),
+                Path::new(&out_path_str),
+                dsd_rate,
+                target_channels,
+            )?;
+        }
+
         completed_duration_so_far += file.duration_sec.max(1.0);
     }
-
     let _ = app.emit(
         "encode-progress",
         ProgressPayload {
@@ -596,7 +640,6 @@ async fn start_batch_encode(
     );
 
     Ok(())
-
 }
 
 #[tauri::command]
