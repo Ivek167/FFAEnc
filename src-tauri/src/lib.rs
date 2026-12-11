@@ -525,7 +525,7 @@ async fn start_batch_encode(
             }
             "mlp" | "truehd" => {
                 let enc_name = if preset.codec == "truehd" { "truehd" } else { "mlp" };
-                let sample_fmt = if preset.bitrate_or_level == "16-bit" { "s16" } else { "s32" };
+                let sample_fmt = if preset.bitrate_or_level == "16-bit" { "s16p" } else { "s32p" };
                 args.extend(["-strict".into(), "-2".into(), "-c:a".into(), enc_name.into(), "-sample_fmt".into(), sample_fmt.into()]);
             }
             "dsd" => {
