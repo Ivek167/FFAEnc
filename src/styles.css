@@ -68,16 +68,16 @@ body {
 .brand {
   display: flex;
   align-items: center;
-  gap: 8px;
-  font-weight: 700;
-  font-size: 15px;
 }
 
-.app-icon {
-  width: 24px;
-  height: 24px;
+.app-banner {
+  height: 44px;
+  width: auto;
   object-fit: contain;
+  display: block;
+  border-radius: 6px;
 }
+
 
 .action-group, .global-controls {
   display: flex;
